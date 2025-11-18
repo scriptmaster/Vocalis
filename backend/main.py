@@ -114,7 +114,7 @@ def get_tts_service():
 @app.get("/")
 async def root():
     """Root endpoint for health check."""
-    return {"status": "ok", "message": "Vocalis backend is running"}
+    return {"status": "ok", "message": "Backend is running"}
 
 @app.get("/health")
 async def health_check():

@@ -17,12 +17,12 @@ choice /c 12 /n /m "Enter your choice (1 or 2): "
 
 if errorlevel 2 (
     echo === Installing with CPU support only ===
-    python -m pip install -r backend\requirements.txt
+    uv pip install -r backend\requirements.txt
 ) else (
     echo === Installing with CUDA support ===
-    python -m pip install -r backend\requirements.txt
+    uv pip install -r backend\requirements.txt
     echo === Installing PyTorch with CUDA support ===
-    python -m pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu124
+    uv pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu124
 )
 
 echo === Dependencies updated! ===

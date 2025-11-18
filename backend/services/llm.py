@@ -91,7 +91,8 @@ class LLMClient:
         """
         self.is_processing = True
         start_time = logging.Formatter.converter()
-        
+        model_name = self.model if self.model != "default" else None
+
         try:
             # Prepare messages
             messages = []
@@ -120,7 +121,7 @@ class LLMClient:
             
             # Prepare request payload with custom temperature if provided
             payload = {
-                "model": self.model if self.model != "default" else None,
+                "model": model_name,
                 "messages": messages,
                 "temperature": temperature if temperature is not None else self.temperature,
                 "max_tokens": self.max_tokens
@@ -131,7 +132,7 @@ class LLMClient:
             
             # Log the full payload (truncated for readability)
             payload_str = json.dumps(payload)
-            logger.info(f"Sending request to LLM API with {len(messages)} messages")
+            logger.info(f"Sending request to LLM API with {len(messages)} messages to model: '{model_name}'")
             
             # Add more detailed logging to help debug message duplication
             message_roles = [msg["role"] for msg in messages]
@@ -168,17 +169,17 @@ class LLMClient:
             processing_time = end_time[0] - start_time[0]
             
             logger.info(f"Received response from LLM API after {processing_time:.2f}s")
-            
+
             return {
                 "text": assistant_message,
                 "processing_time": processing_time,
                 "finish_reason": result.get("choices", [{}])[0].get("finish_reason"),
-                "model": result.get("model", "unknown")
+                "model": result.get("model", "returned_model_unknown")
             }
             
         except requests.RequestException as e:
             logger.error(f"LLM API request error: {e}")
-            error_response = f"I'm sorry, I encountered a problem connecting to my language model. {str(e)}"
+            error_response = f"I'm sorry, I encountered a problem connecting to model: '{model_name}'. {str(e)}"
             
             # Add the error to history if requested and clear history on 400 errors
             # to prevent the same error from happening repeatedly
