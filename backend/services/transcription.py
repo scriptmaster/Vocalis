@@ -65,7 +65,7 @@ class WhisperTranscriber:
         self.is_processing = False
         
         logger.info(f"Initialized Whisper Transcriber with model={model_size}, "
-                   f"device={self.device}, compute_type={self.compute_type}")
+                   f"device={self.device}, compute_type={self.compute_type}, sample_rate={sample_rate}, beam_size={beam_size}")
     
     def _initialize_model(self):
         """Initialize Whisper model."""

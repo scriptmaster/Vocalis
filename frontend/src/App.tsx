@@ -14,12 +14,12 @@ function App() {
       const state = websocketService.getConnectionState();
       setIsConnected(state === ConnectionState.CONNECTED);
     };
-    
+
     // Set up event listeners
     websocketService.addEventListener('open', handleConnectionChange);
     websocketService.addEventListener('close', handleConnectionChange);
     websocketService.addEventListener('error', handleConnectionChange);
-    
+
     // Initial check
     handleConnectionChange();
     

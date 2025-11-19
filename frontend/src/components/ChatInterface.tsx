@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Mic, Loader2, Volume2, VolumeX, PhoneOff, Phone, Eye } from 'lucide-react';
-import { useInterval } from '../utils/hooks';
 import BackgroundStars from './BackgroundStars';
 import AssistantOrb from './AssistantOrb';
 import websocketService, { MessageType, ConnectionState } from '../services/websocket';
@@ -23,7 +22,12 @@ const ChatInterface: React.FC = () => {
   const [visionEnabled, setVisionEnabled] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
   const [audioLevel, setAudioLevel] = useState(0);
-  const [silenceThreshold, setSilenceThreshold] = useState<number>(audioService.getVoiceThreshold());
+  const [silenceThreshold, setSilenceThreshold] = useState<number>(() => {
+    const initial = audioService.getVoiceThreshold();
+    const min = 0.002;
+    const max = 0.05;
+    return Math.min(max, Math.max(min, initial));
+  });
   
   // Vision-related state
   const [isVisionContext, setIsVisionContext] = useState(false);
@@ -42,6 +46,8 @@ const ChatInterface: React.FC = () => {
   // This detects even low-level audio that might block follow-ups but not trigger full listening
   const [potentialSpeechActivity, setPotentialSpeechActivity] = useState(false);
   const speechActivityTimeout = useRef<NodeJS.Timeout | null>(null);
+  const latestEnergyRef = useRef(0);
+  const meterAnimationFrameRef = useRef<number | null>(null);
   
   // Timeout to prevent getting stuck in listening state if Whisper doesn't process the audio
   const [listeningTimeout, setListeningTimeout] = useState<NodeJS.Timeout | null>(null);
@@ -290,11 +296,13 @@ const ChatInterface: React.FC = () => {
     const handleAudioData = (data: any) => {
       // Two-tier threshold approach:
       
+      // Always track latest energy for the meter (including very low values)
+      latestEnergyRef.current = data.energy;
+
       // 1. LOWER threshold for "potential speech" - blocks follow-ups but doesn't show listening UI
       //    This catches background noise to prevent follow-up interruptions
       if (data.energy > 0.005) { // Very low threshold
         setPotentialSpeechActivity(true);
-        setAudioLevel(data.energy);
         
         // Reset timeout
         if (speechActivityTimeout.current) {
@@ -480,6 +488,27 @@ const ChatInterface: React.FC = () => {
       websocketService.disconnect();
     };
   }, []); // Keep empty dependency array to prevent WebSocket disconnection
+
+  // Smoothly animate the audio meter using requestAnimationFrame
+  useEffect(() => {
+    const animate = () => {
+      setAudioLevel(prev => {
+        const target = latestEnergyRef.current;
+        // Simple smoothing to avoid jitter
+        const alpha = 0.25;
+        return prev + (target - prev) * alpha;
+      });
+      meterAnimationFrameRef.current = requestAnimationFrame(animate);
+    };
+
+    meterAnimationFrameRef.current = requestAnimationFrame(animate);
+
+    return () => {
+      if (meterAnimationFrameRef.current !== null) {
+        cancelAnimationFrame(meterAnimationFrameRef.current);
+      }
+    };
+  }, []);
   
   // Track previous assistant state changes and sync with audio service
   useEffect(() => {
@@ -855,36 +884,52 @@ const ChatInterface: React.FC = () => {
         </div>
       </div>
       
-      {/* Audio metering and silence threshold */}
-      <div className="absolute bottom-24 left-1/2 -translate-x-1/2 flex flex-col items-center gap-2 text-xs text-slate-400">
-        <div className="flex items-center gap-2">
-          <span>Input level</span>
-          <div className="w-32 h-1.5 bg-slate-800 rounded-full overflow-hidden">
-            <div
-              className="h-full bg-emerald-400 transition-[width] duration-100"
-              style={{
-                width: `${Math.min(100, silenceThreshold > 0 ? (audioLevel / silenceThreshold) * 100 : 0)}%`,
-              }}
-            />
-          </div>
-        </div>
-        <div className="flex items-center gap-2">
-          <span className="text-[11px]">More sensitive</span>
-          <input
-            type="range"
-            min={0.002}
-            max={0.05}
-            step={0.002}
-            value={silenceThreshold}
-            onChange={(e) => {
-              const value = parseFloat(e.target.value);
-              setSilenceThreshold(value);
-              audioService.setVoiceThreshold(value);
-            }}
-            className="w-40 accent-emerald-400"
-          />
-          <span className="text-[11px]">Less sensitive</span>
-        </div>
+      {/* Combined audio meter + sensitivity control */}
+      <div className="absolute bottom-24 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1 text-[11px] text-slate-400">
+        <span>Input &amp; sensitivity</span>
+        {(() => {
+          const MIN = 0.002;
+          const MAX = 0.05;
+          const levelRatio = Math.max(0, Math.min(1, audioLevel / MAX));
+          const thresholdRatio = Math.max(0, Math.min(1, (silenceThreshold - MIN) / (MAX - MIN)));
+
+          return (
+            <div className="relative w-40 h-3">
+              {/* Base track */}
+              <div className="absolute inset-0 rounded-full bg-slate-900/80 border border-slate-700/70 overflow-hidden" />
+
+              {/* Live level fill */}
+              <div
+                className="absolute inset-y-0 left-0 rounded-full bg-gradient-to-r from-rose-400 via-amber-400 to-sky-400 transition-[width] duration-200 ease-out"
+                style={{ width: `${levelRatio * 100}%` }}
+              />
+
+              {/* Sensitivity marker */}
+              <div
+                className="absolute -top-0.5 bottom-0.5 w-[2px] bg-white/90 shadow-[0_0_4px_rgba(255,255,255,0.8)]"
+                style={{
+                  left: `${thresholdRatio * 100}%`,
+                  transform: 'translateX(-50%)',
+                }}
+              />
+
+              {/* Invisible slider overlay to adjust threshold */}
+              <input
+                type="range"
+                min={MIN}
+                max={MAX}
+                step={0.002}
+                value={silenceThreshold}
+                onChange={(e) => {
+                  const value = parseFloat(e.target.value);
+                  setSilenceThreshold(value);
+                  audioService.setVoiceThreshold(value);
+                }}
+                className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+              />
+            </div>
+          );
+        })()}
       </div>
 
       {/* Audio input controls */}

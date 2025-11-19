@@ -9,3 +9,6 @@ python-multipart==0.0.9
 torch>=2.0.1
 ffmpeg-python==0.2.0
 transformers>=4.31.0
+soundfile>=0.13.1
+kokoro>=0.9.4
+pip>=25.3.1

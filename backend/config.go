@@ -38,7 +38,8 @@ func LoadConfig() *Config {
 		TTSVoice:        getEnv("TTS_VOICE", "tara"),
 		TTSFormat:       getEnv("TTS_FORMAT", "wav"),
 		WebSocketHost:   getEnv("WEBSOCKET_HOST", "0.0.0.0"),
-		WebSocketPort:   getEnvInt("WEBSOCKET_PORT", 8000),
+		// Default to 1233 for the Go Fiber backend WebSocket/API port.
+		WebSocketPort:   getEnvInt("WEBSOCKET_PORT", 1233),
 		AudioSampleRate: getEnvInt("AUDIO_SAMPLE_RATE", 44100),
 		STTEndpoint:     os.Getenv("STT_API_ENDPOINT"),
 		VisionEndpoint:  os.Getenv("VISION_API_ENDPOINT"),

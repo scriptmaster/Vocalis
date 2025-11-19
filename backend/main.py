@@ -1,5 +1,5 @@
 """
-Vocalis Backend Server
+STS AI Server Backend
 
 FastAPI application entry point.
 """
@@ -17,6 +17,7 @@ from . import config
 from .services.transcription import WhisperTranscriber
 from .services.llm import LLMClient
 from .services.tts import TTSClient
+from .services.kokoro_tts import KokoroTTSClient
 from .services.vision import vision_service
 
 # Import routes
@@ -47,29 +48,40 @@ async def lifespan(app: FastAPI):
     logger.info("Initializing services...")
     
     global transcription_service, llm_service, tts_service
-    
+
     # Initialize transcription service
     transcription_service = WhisperTranscriber(
         model_size=cfg["whisper_model"],
         sample_rate=cfg["audio_sample_rate"]
     )
-    
+
     # Initialize LLM service
     llm_service = LLMClient(
         api_endpoint=cfg["llm_api_endpoint"]
     )
-    
+
     # Initialize TTS service
-    tts_service = TTSClient(
-        api_endpoint=cfg["tts_api_endpoint"],
-        model=cfg["tts_model"],
-        voice=cfg["tts_voice"],
-        output_format=cfg["tts_format"]
-    )
+    if cfg.get("tts_backend", "external") == "kokoro":
+        logger.info("Using KokoroTTSClient backend for TTS")
+        tts_service = KokoroTTSClient(
+            # Kokoro current implementation uses an internal 24kHz sample rate.
+            # We keep that here and let the frontend play back standard WAV.
+            lang_code="b",
+            # voice=cfg["tts_voice"],
+            voice="af_heart",
+        )
+    else:
+        logger.info("Using external HTTP TTSClient backend for TTS")
+        tts_service = TTSClient(
+            api_endpoint=cfg["tts_api_endpoint"],
+            model=cfg["tts_model"],
+            voice=cfg["tts_voice"],
+            output_format=cfg["tts_format"]
+        )
     
     # Initialize vision service (will download model if not cached)
-    logger.info("Initializing vision service...")
-    vision_service.initialize()
+    # logger.info("Initializing vision service...")
+    # vision_service.initialize()
     
     logger.info("All services initialized successfully")
     
@@ -85,7 +97,7 @@ async def lifespan(app: FastAPI):
 
 # Create FastAPI application
 app = FastAPI(
-    title="Vocalis Backend",
+    title="STS AI Server Backend",
     description="Speech-to-Speech AI Assistant Backend",
     version="0.1.0",
     lifespan=lifespan
