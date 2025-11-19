@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { User, Sparkles, Eye } from 'lucide-react';
+import { User, Sparkles } from 'lucide-react';
 import websocketService, { MessageType } from '../services/websocket';
 
 interface PreferencesModalProps {
@@ -14,6 +14,7 @@ const PreferencesModal: React.FC<PreferencesModalProps> = ({ isOpen, onClose }) 
   const [saveError, setSaveError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'profile' | 'system'>('profile');
   const [isVisionEnabled, setIsVisionEnabled] = useState(false);
+  const [isWebGpuTtsEnabled, setIsWebGpuTtsEnabled] = useState(false);
   
   useEffect(() => {
     if (isOpen) {
@@ -33,28 +34,19 @@ const PreferencesModal: React.FC<PreferencesModalProps> = ({ isOpen, onClose }) 
         }
       };
       
-      const handleVisionSettings = (data: any) => {
-        if (data && data.enabled !== undefined) {
-          setIsVisionEnabled(data.enabled);
-        }
-      };
-      
       // Listen for responses
       websocketService.addEventListener(MessageType.SYSTEM_PROMPT, handleSystemPrompt);
       websocketService.addEventListener(MessageType.USER_PROFILE, handleUserProfile);
-      websocketService.addEventListener(MessageType.VISION_SETTINGS as any, handleVisionSettings);
       
       // Request data
       websocketService.getSystemPrompt();
       websocketService.getUserProfile();
-      websocketService.getVisionSettings();
       
       console.log('Requested preferences data');
       
       return () => {
         websocketService.removeEventListener(MessageType.SYSTEM_PROMPT, handleSystemPrompt);
         websocketService.removeEventListener(MessageType.USER_PROFILE, handleUserProfile);
-        websocketService.removeEventListener(MessageType.VISION_SETTINGS as any, handleVisionSettings);
       };
     }
   }, [isOpen]);
@@ -62,7 +54,7 @@ const PreferencesModal: React.FC<PreferencesModalProps> = ({ isOpen, onClose }) 
   // Listen for update confirmations
   useEffect(() => {
     let updateCount = 0;
-    const expectedUpdateCount = 3; // Always expect 3 updates: system prompt, user profile, and vision
+    const expectedUpdateCount = 2; // We only wait for system prompt and user profile updates now
     let success = true;
     
     const handlePromptUpdated = (data: any) => {
@@ -97,30 +89,12 @@ const PreferencesModal: React.FC<PreferencesModalProps> = ({ isOpen, onClose }) 
       }
     };
     
-    const handleVisionSettingsUpdated = (data: any) => {
-      updateCount++;
-      if (!(data && data.success)) {
-        success = false;
-        setSaveError('Failed to update vision settings. Please try again.');
-      }
-      
-      if (updateCount >= expectedUpdateCount) {
-        setIsSaving(false);
-        if (success) {
-          // Close modal only if all updates succeeded
-          onClose();
-        }
-      }
-    };
-    
     websocketService.addEventListener(MessageType.SYSTEM_PROMPT_UPDATED, handlePromptUpdated);
     websocketService.addEventListener(MessageType.USER_PROFILE_UPDATED, handleProfileUpdated);
-    websocketService.addEventListener(MessageType.VISION_SETTINGS_UPDATED as any, handleVisionSettingsUpdated);
     
     return () => {
       websocketService.removeEventListener(MessageType.SYSTEM_PROMPT_UPDATED, handlePromptUpdated);
       websocketService.removeEventListener(MessageType.USER_PROFILE_UPDATED, handleProfileUpdated);
-      websocketService.removeEventListener(MessageType.VISION_SETTINGS_UPDATED as any, handleVisionSettingsUpdated);
     };
   }, [onClose, activeTab]);
   
@@ -134,10 +108,19 @@ const PreferencesModal: React.FC<PreferencesModalProps> = ({ isOpen, onClose }) 
     setIsSaving(true);
     setSaveError(null);
     
-    // Always update all settings
+    // Always update core settings
     websocketService.updateSystemPrompt(systemPrompt);
     websocketService.updateUserProfile(userName);
-    websocketService.updateVisionSettings(isVisionEnabled);
+
+    // WebGPU-TTS is currently a frontend-only toggle; persist locally
+    try {
+      window.localStorage.setItem(
+        'webgpu_tts_enabled',
+        isWebGpuTtsEnabled ? '1' : '0'
+      );
+    } catch {
+      // Ignore storage errors – setting is non-critical
+    }
   };
   
   // backticks, in my code, in the year of our lord, 2025? no.
@@ -158,40 +141,6 @@ const PreferencesModal: React.FC<PreferencesModalProps> = ({ isOpen, onClose }) 
   };
   
   // Tab rendering helpers
-  const renderVisionTab = () => (
-    <div className="space-y-4">
-      <div className="space-y-2">
-        <label className="text-sm font-medium text-slate-300">Vision</label>
-        <div className="flex items-center">
-          <div
-            className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
-              isVisionEnabled ? 'bg-emerald-600' : 'bg-slate-700'
-            }`}
-            onClick={() => setIsVisionEnabled(!isVisionEnabled)}
-          >
-            <span
-              className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                isVisionEnabled ? 'translate-x-6' : 'translate-x-1'
-              }`}
-            />
-          </div>
-          <span className="ml-3 text-sm text-slate-300">
-            {isVisionEnabled ? 'Enabled' : 'Disabled'}
-          </span>
-        </div>
-        <p className="text-xs text-slate-400">
-          When enabled, Vocalis will use computer vision to analyze images and provide visual context to your conversations.
-        </p>
-        <div className="mt-4 p-3 bg-blue-900/20 border border-blue-800/30 rounded-lg">
-          <p className="text-xs text-blue-300">
-            <strong>Coming Soon:</strong> Vision capabilities will allow Vocalis to see and describe images,
-            analyze documents, interpret charts, and provide visual assistance during your conversations.
-          </p>
-        </div>
-      </div>
-    </div>
-  );
-  
   const renderProfileTab = () => (
     <div className="space-y-4">
       <div className="space-y-2">
@@ -241,6 +190,15 @@ const PreferencesModal: React.FC<PreferencesModalProps> = ({ isOpen, onClose }) 
   useEffect(() => {
     if (isOpen) {
       setIsVisible(true);
+      // Initialize WebGPU-TTS state from local storage when opening
+      try {
+        const stored = window.localStorage.getItem('webgpu_tts_enabled');
+        if (stored !== null) {
+          setIsWebGpuTtsEnabled(stored === '1');
+        }
+      } catch {
+        // Ignore storage errors
+      }
     } else {
       setTimeout(() => setIsVisible(false), 300); // Match animation duration
     }
@@ -295,33 +253,33 @@ const PreferencesModal: React.FC<PreferencesModalProps> = ({ isOpen, onClose }) 
           )}
         </div>
         
-        {/* Vision Settings Section */}
+        {/* WebGPU-TTS Settings Section */}
         <div className="px-4 py-3 border-t border-slate-700 bg-slate-800/30">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <Eye className="w-4 h-4 text-indigo-400" />
-              <span className="text-sm font-medium text-slate-300">Vision</span>
+              <span className="text-sm font-medium text-slate-300">WebGPU-TTS</span>
             </div>
             <div className="flex items-center gap-2">
               <div
                 className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
-                  isVisionEnabled ? 'bg-indigo-600' : 'bg-slate-700'
+                  isWebGpuTtsEnabled ? 'bg-emerald-600' : 'bg-slate-700'
                 }`}
-                onClick={() => setIsVisionEnabled(!isVisionEnabled)}
+                onClick={() => setIsWebGpuTtsEnabled(!isWebGpuTtsEnabled)}
               >
                 <span
                   className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                    isVisionEnabled ? 'translate-x-6' : 'translate-x-1'
+                    isWebGpuTtsEnabled ? 'translate-x-6' : 'translate-x-1'
                   }`}
                 />
               </div>
               <span className="text-xs text-slate-400">
-                {isVisionEnabled ? 'Enabled' : 'Disabled'}
+                {isWebGpuTtsEnabled ? 'Enabled' : 'Disabled'}
               </span>
             </div>
           </div>
           <p className="text-xs text-slate-400 mt-1">
-            When enabled, Vocalis can analyze images and provide visual context (coming soon).
+            When enabled, we plan to use transformer.js and WebGPU in the browser for TTS,
+            similar to the Kokoro WebGPU demo on Hugging Face.
           </p>
         </div>
         
