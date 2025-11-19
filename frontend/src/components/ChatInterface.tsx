@@ -22,6 +22,8 @@ const ChatInterface: React.FC = () => {
   const [callActive, setCallActive] = useState(true);
   const [visionEnabled, setVisionEnabled] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
+  const [audioLevel, setAudioLevel] = useState(0);
+  const [silenceThreshold, setSilenceThreshold] = useState<number>(audioService.getVoiceThreshold());
   
   // Vision-related state
   const [isVisionContext, setIsVisionContext] = useState(false);
@@ -292,6 +294,7 @@ const ChatInterface: React.FC = () => {
       //    This catches background noise to prevent follow-up interruptions
       if (data.energy > 0.005) { // Very low threshold
         setPotentialSpeechActivity(true);
+        setAudioLevel(data.energy);
         
         // Reset timeout
         if (speechActivityTimeout.current) {
@@ -842,10 +845,49 @@ const ChatInterface: React.FC = () => {
               <p>{transcript}</p>
             </div>
           )}
+
+          {/* LLM Response */}
+          {response && (
+            <div className="mt-2 max-w-md text-center text-slate-200/90 text-sm bg-slate-900/30 backdrop-blur-sm p-3 rounded-lg border border-slate-700/40">
+              <p>{response}</p>
+            </div>
+          )}
         </div>
       </div>
       
-        {/* Audio input controls */}
+      {/* Audio metering and silence threshold */}
+      <div className="absolute bottom-24 left-1/2 -translate-x-1/2 flex flex-col items-center gap-2 text-xs text-slate-400">
+        <div className="flex items-center gap-2">
+          <span>Input level</span>
+          <div className="w-32 h-1.5 bg-slate-800 rounded-full overflow-hidden">
+            <div
+              className="h-full bg-emerald-400 transition-[width] duration-100"
+              style={{
+                width: `${Math.min(100, silenceThreshold > 0 ? (audioLevel / silenceThreshold) * 100 : 0)}%`,
+              }}
+            />
+          </div>
+        </div>
+        <div className="flex items-center gap-2">
+          <span className="text-[11px]">More sensitive</span>
+          <input
+            type="range"
+            min={0.002}
+            max={0.05}
+            step={0.002}
+            value={silenceThreshold}
+            onChange={(e) => {
+              const value = parseFloat(e.target.value);
+              setSilenceThreshold(value);
+              audioService.setVoiceThreshold(value);
+            }}
+            className="w-40 accent-emerald-400"
+          />
+          <span className="text-[11px]">Less sensitive</span>
+        </div>
+      </div>
+
+      {/* Audio input controls */}
       <div className="absolute bottom-8 left-1/2 -translate-x-1/2 flex items-center gap-3">
         {/* Audio visualizer would go here */}
         

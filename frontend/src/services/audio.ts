@@ -62,6 +62,7 @@ export class AudioService {
   private recordingIntervalId: number | null = null;
   private recordingInterval: number = 100; // ms
   private audioBuffer: Float32Array[] = [];
+  private outgoingAudioQueue: ArrayBuffer[] = [];
   private audioState: AudioState = AudioState.INACTIVE;
   private eventListeners: Map<AudioEvent, AudioEventListener[]> = new Map();
   private audioQueue: AudioBuffer[] = [];
@@ -90,8 +91,14 @@ export class AudioService {
    * Set processing state from UI
    */
   public setProcessingState(isProcessing: boolean): void {
+    const previous = this.isProcessing;
     this.isProcessing = isProcessing;
     console.log(`Processing state set to: ${isProcessing}`);
+
+    // When processing completes, flush any queued outbound audio
+    if (previous && !isProcessing) {
+      this.flushOutgoingAudioQueue();
+    }
   }
   
   /**
@@ -110,6 +117,21 @@ export class AudioService {
   public setVisionProcessingState(isVisionProcessing: boolean): void {
     this.isVisionProcessing = isVisionProcessing;
     console.log(`Vision processing state set to: ${isVisionProcessing}`);
+  }
+  
+  /**
+   * Update the voice detection threshold (used by the VAD)
+   */
+  public setVoiceThreshold(threshold: number): void {
+    this.voiceThreshold = threshold;
+    console.log(`Voice detection threshold updated to: ${threshold}`);
+  }
+
+  /**
+   * Get the current voice detection threshold
+   */
+  public getVoiceThreshold(): number {
+    return this.voiceThreshold;
   }
   
 
@@ -291,30 +313,11 @@ export class AudioService {
     const bufferCopy = new Float32Array(inputData.length);
     bufferCopy.set(inputData);
     
-    // Calculate RMS energy
+    // Calculate RMS energy for simple VAD/visualization
     const energy = this.calculateRMSEnergy(bufferCopy);
     
     // Check if energy is above threshold (voice detected)
     if (energy > this.voiceThreshold) {
-      // Check if in a protected state - if so, ignore voice detection entirely
-      if (this.isProcessing || this.isVisionProcessing || this.isGreeting) {
-        let state = "processing";
-        if (this.isVisionProcessing) state = "vision_processing";
-        if (this.isGreeting) state = "greeting";
-        
-        console.log(`Voice detected during ${state} (energy: ${energy.toFixed(4)}), ignoring`);
-        // Skip further processing - don't even update isVoiceDetected
-        
-        // Still dispatch event for visualization, but mark isVoice as false
-        this.dispatchEvent(AudioEvent.RECORDING_DATA, { 
-          buffer: bufferCopy,
-          energy: energy,
-          isVoice: false // Force false during processing or greeting
-        });
-        
-        return;
-      }
-      
       if (!this.isVoiceDetected) {
         console.log('Voice detected, energy:', energy);
         this.isVoiceDetected = true;
@@ -339,17 +342,6 @@ export class AudioService {
       }
       }
       this.lastVoiceTime = Date.now();
-    }
-    
-    // If in a protected state, never accumulate audio buffer
-    if (this.isProcessing || this.isVisionProcessing || this.isGreeting) {
-      // Dispatch event for visualization only
-      this.dispatchEvent(AudioEvent.RECORDING_DATA, { 
-        buffer: bufferCopy,
-        energy: energy,
-        isVoice: false // Force false during processing
-      });
-      return;
     }
     
     // Add to buffer if voice is detected or we're in the silence timeout period
@@ -441,13 +433,6 @@ export class AudioService {
       return;
     }
     
-    // Don't send audio if we're in processing state
-    if (this.isProcessing) {
-      console.log('Processing state active, discarding audio chunk');
-      this.audioBuffer = [];
-      return;
-    }
-
     // Calculate total length
     const totalLength = this.audioBuffer.reduce((acc, buffer) => acc + buffer.length, 0);
     
@@ -474,11 +459,37 @@ export class AudioService {
     // Convert to WAV format
     const wavBuffer = this.float32ToWav(combinedBuffer, this.config.sampleRate);
     
-    // Send to WebSocket
-    websocketService.sendAudio(wavBuffer);
+    // If the backend is currently processing an earlier utterance,
+    // queue this chunk instead of sending it immediately.
+    if (this.isProcessing) {
+      console.log('Processing active, queueing audio chunk for later send');
+      this.outgoingAudioQueue.push(wavBuffer);
+    } else {
+      console.log('Sending audio chunk to server');
+      websocketService.sendAudio(wavBuffer);
+    }
     
     // Clear buffer
     this.audioBuffer = [];
+  }
+
+  /**
+   * Flush any queued outbound audio chunks once processing has completed.
+   * Chunks are sent in the order they were recorded.
+   */
+  private flushOutgoingAudioQueue(): void {
+    if (this.outgoingAudioQueue.length === 0 || this.isProcessing) {
+      return;
+    }
+
+    console.log(`Flushing ${this.outgoingAudioQueue.length} queued audio chunk(s)`);
+
+    while (!this.isProcessing && this.outgoingAudioQueue.length > 0) {
+      const chunk = this.outgoingAudioQueue.shift();
+      if (!chunk) continue;
+
+      websocketService.sendAudio(chunk);
+    }
   }
 
   /**

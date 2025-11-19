@@ -7,6 +7,7 @@ Handles WebSocket connections for bidirectional audio streaming.
 import json
 import logging
 import asyncio
+import threading
 import numpy as np
 import base64
 import os
@@ -19,6 +20,7 @@ from ..services.transcription import WhisperTranscriber
 from ..services.llm import LLMClient
 from ..services.tts import TTSClient
 from ..services.conversation_storage import ConversationStorage
+from .. import config
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
@@ -339,6 +341,14 @@ class WebSocketManager:
     async def _send_tts_response(self, websocket: WebSocket, text: str):
         """
         Generate and send TTS audio.
+
+        This method supports two backends, selected via the `TTS_BACKEND`
+        config/env flag:
+
+        - "external" (default): use HTTP TTSClient and send a single full audio
+          file as one TTS_CHUNK (existing behaviour).
+        - "kokoro": use KokoroTTSClient and stream WAV chunks as multiple
+          TTS_CHUNK messages as they are generated.
         
         Args:
             websocket: The WebSocket connection
@@ -347,25 +357,87 @@ class WebSocketManager:
         if not text.strip():
             logger.info("Empty text for TTS, skipping")
             return
-        
+
+        # Signal TTS start (common to all backends)
+        await websocket.send_json({
+            "type": MessageType.TTS_START,
+            "timestamp": datetime.now().isoformat()
+        })
+
+        await self._send_status(websocket, "generating_speech", {})
+
+        backend = getattr(config, "TTS_BACKEND", "external")
+
+        # Kokoro backend: stream WAV chunks from the in-process Kokoro pipeline
+        if backend == "kokoro":
+            logger.info("Streaming TTS via Kokoro backend")
+
+            # Bridge the synchronous Kokoro generator into the async websocket
+            # loop using an asyncio.Queue and a background thread.
+            queue: asyncio.Queue[Optional[bytes]] = asyncio.Queue()
+            loop = asyncio.get_running_loop()
+
+            def kokoro_worker():
+                try:
+                    # `stream_text_to_speech` is provided by KokoroTTSClient
+                    for chunk in self.tts_client.stream_text_to_speech(text):
+                        if self.interrupt_playback.is_set():
+                            logger.info("Kokoro worker detected interrupt, stopping generation")
+                            break
+                        # Schedule chunk delivery into the async queue
+                        loop.call_soon_threadsafe(queue.put_nowait, chunk)
+                except Exception as e:
+                    logger.error(f"Kokoro worker error: {e}")
+                finally:
+                    # Signal completion to the consumer
+                    loop.call_soon_threadsafe(queue.put_nowait, None)
+
+            # Start Kokoro generation in a background thread
+            threading.Thread(target=kokoro_worker, daemon=True).start()
+
+            try:
+                # Consume and forward chunks to the websocket as they arrive
+                while True:
+                    chunk = await queue.get()
+
+                    # None is the sentinel indicating the worker is finished
+                    if chunk is None:
+                        break
+
+                    if self.interrupt_playback.is_set():
+                        logger.info("TTS streaming interrupted during Kokoro playback")
+                        break
+
+                    encoded_audio = base64.b64encode(chunk).decode("utf-8")
+                    await websocket.send_json({
+                        "type": MessageType.TTS_CHUNK,
+                        "audio_chunk": encoded_audio,
+                        "format": self.tts_client.output_format,
+                        "timestamp": datetime.now().isoformat()
+                    })
+
+                # Signal TTS end if we weren't interrupted
+                if not self.interrupt_playback.is_set():
+                    await websocket.send_json({
+                        "type": MessageType.TTS_END,
+                        "timestamp": datetime.now().isoformat()
+                    })
+
+            except Exception as e:
+                logger.error(f"Error streaming Kokoro TTS: {e}")
+                await self._send_error(websocket, f"TTS streaming error: {str(e)}")
+
+            return
+
+        # Default / external HTTP backend: existing behaviour (single full file)
         try:
-            # Signal TTS start
-            await websocket.send_json({
-                "type": MessageType.TTS_START,
-                "timestamp": datetime.now().isoformat()
-            })
-            
-            await self._send_status(websocket, "generating_speech", {})
-            
-            # Get the complete audio file
             audio_data = await self.tts_client.async_text_to_speech(text)
-            
+
             # Check if playback should be interrupted
             if self.interrupt_playback.is_set():
                 logger.info("TTS generation interrupted")
                 return
-            
-            # Encode and send the complete audio file
+
             encoded_audio = base64.b64encode(audio_data).decode("utf-8")
             await websocket.send_json({
                 "type": MessageType.TTS_CHUNK,
@@ -373,14 +445,14 @@ class WebSocketManager:
                 "format": self.tts_client.output_format,
                 "timestamp": datetime.now().isoformat()
             })
-            
+
             # Signal TTS end
             if not self.interrupt_playback.is_set():
                 await websocket.send_json({
                     "type": MessageType.TTS_END,
                     "timestamp": datetime.now().isoformat()
                 })
-            
+
         except Exception as e:
             logger.error(f"Error streaming TTS: {e}")
             await self._send_error(websocket, f"TTS streaming error: {str(e)}")
@@ -585,6 +657,12 @@ class WebSocketManager:
             tier: Current follow-up tier (0-2)
         """
         try:
+            # Optionally skip LLM/TTS work for silent follow-ups based on config
+            skip_silence = getattr(config, "SKIP_LLM_FOR_SILENCE", True)
+            if skip_silence:
+                logger.info("Skipping LLM/TTS for silent follow-up due to SKIP_LLM_FOR_SILENCE flag")
+                return
+
             # Save full conversation history
             full_history = self.llm_client.conversation_history.copy()
             

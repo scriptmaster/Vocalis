@@ -20,6 +20,10 @@ TTS_API_ENDPOINT = os.getenv("TTS_API_ENDPOINT", "http://localhost:5005/v1/audio
 WHISPER_MODEL = os.getenv("WHISPER_MODEL", "tiny.en")
 
 # TTS Configuration
+# TTS_BACKEND controls which TTS implementation is used:
+# - "external" (default): use HTTP `TTSClient`
+# - "kokoro": use local `KokoroTTSClient`
+TTS_BACKEND = os.getenv("TTS_BACKEND", "external")
 TTS_MODEL = os.getenv("TTS_MODEL", "tts-1")
 TTS_VOICE = os.getenv("TTS_VOICE", "tara")
 TTS_FORMAT = os.getenv("TTS_FORMAT", "wav")
@@ -33,6 +37,11 @@ VAD_THRESHOLD = float(os.getenv("VAD_THRESHOLD", 0.5))
 VAD_BUFFER_SIZE = int(os.getenv("VAD_BUFFER_SIZE", 30))
 AUDIO_SAMPLE_RATE = int(os.getenv("AUDIO_SAMPLE_RATE", 48000))
 
+# Silent follow-up handling
+# When True (default), silent follow-up prompts like \"[silent]\" will NOT be
+# sent to the LLM or TTS. Set to \"false\" to re-enable LLM/TTS for silence.
+SKIP_LLM_FOR_SILENCE = os.getenv("SKIP_LLM_FOR_SILENCE", "true").lower() in ("1", "true", "yes")
+
 def get_config() -> Dict[str, Any]:
     """
     Returns all configuration settings as a dictionary.
@@ -44,6 +53,7 @@ def get_config() -> Dict[str, Any]:
         "llm_api_endpoint": LLM_API_ENDPOINT,
         "tts_api_endpoint": TTS_API_ENDPOINT,
         "whisper_model": WHISPER_MODEL,
+        "tts_backend": TTS_BACKEND,
         "tts_model": TTS_MODEL,
         "tts_voice": TTS_VOICE,
         "tts_format": TTS_FORMAT,
@@ -52,4 +62,5 @@ def get_config() -> Dict[str, Any]:
         "vad_threshold": VAD_THRESHOLD,
         "vad_buffer_size": VAD_BUFFER_SIZE,
         "audio_sample_rate": AUDIO_SAMPLE_RATE,
+        "skip_llm_for_silence": SKIP_LLM_FOR_SILENCE,
     }
