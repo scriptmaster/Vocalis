@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>GoYYAI Record Test</title>
+  <style>
+    body { font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; padding: 2rem; background: #050816; color: #f9fafb; }
+    .card { max-width: 640px; margin: 0 auto; padding: 1.5rem 2rem; border-radius: 1rem; background: radial-gradient(circle at top, #1f2937, #020617); box-shadow: 0 18px 45px rgba(0,0,0,0.65); }
+    label { display: block; margin-bottom: 0.5rem; font-weight: 600; }
+    input[type="text"] { width: 100%; padding: 0.5rem 0.75rem; border-radius: 0.5rem; border: 1px solid #4b5563; background: #020617; color: #e5e7eb; }
+    button { margin-right: 0.75rem; margin-top: 0.75rem; padding: 0.5rem 1.25rem; border-radius: 999px; border: none; cursor: pointer; font-weight: 600; font-size: 0.95rem; letter-spacing: 0.02em; }
+    button.primary { background: linear-gradient(to right, #38bdf8, #6366f1); color: #0b1120; }
+    button.secondary { background: transparent; color: #e5e7eb; border: 1px solid #4b5563; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    .status { margin-top: 1rem; font-size: 0.9rem; color: #9ca3af; min-height: 1.2rem; }
+    .hint { margin-top: 0.5rem; font-size: 0.8rem; color: #6b7280; }
+    a { color: #38bdf8; text-decoration: none; }
+    a:hover { text-decoration: underline; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Record test.wav</h1>
+    <p class="hint">Use this page to record a short WAV file from your microphone and save it on the GoYYAI server for ASR tests.</p>
+
+    <label for="filename">File name (without extension)</label>
+    <input id="filename" type="text" placeholder="test" />
+    <p class="hint">If empty or invalid, the server will default to <code>test.wav</code>.</p>
+
+    <div>
+      <button id="start" class="primary">Start recording</button>
+      <button id="stop" class="secondary" disabled>Stop &amp; upload</button>
+    </div>
+
+    <div class="status" id="status"></div>
+  </div>
+
+  <script>
+    const startBtn = document.getElementById('start');
+    const stopBtn = document.getElementById('stop');
+    const statusEl = document.getElementById('status');
+    const filenameInput = document.getElementById('filename');
+
+    let mediaRecorder;
+    let chunks = [];
+
+    function log(msg) {
+      statusEl.textContent = msg;
+      console.log('[record]', msg);
+    }
+
+    startBtn.onclick = async () => {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        mediaRecorder = new MediaRecorder(stream);
+        chunks = [];
+
+        mediaRecorder.ondataavailable = e => {
+          if (e.data.size > 0) chunks.push(e.data);
+        };
+
+        mediaRecorder.onstop = async () => {
+          const blob = new Blob(chunks, { type: 'audio/wav' });
+          const form = new FormData();
+          form.append('file', blob, 'recording.wav');
+
+          const rawName = (filenameInput.value || '').trim();
+          const name = rawName || 'test';
+
+          log('Uploading recording as ' + name + '.wav ...');
+          const res = await fetch('/v1/test/record?filename=' + encodeURIComponent(name), {
+            method: 'POST',
+            body: form
+          });
+          if (!res.ok) {
+            const text = await res.text();
+            log('Upload failed: ' + res.status + ' ' + text);
+            return;
+          }
+          const json = await res.json();
+          log('Saved on server as: ' + json.saved_as);
+        };
+
+        mediaRecorder.start();
+        startBtn.disabled = true;
+        stopBtn.disabled = false;
+        log('Recording... speak now, then click "Stop & upload".');
+      } catch (err) {
+        console.error(err);
+        log('Failed to start recording: ' + err);
+      }
+    };
+
+    stopBtn.onclick = () => {
+      if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+        mediaRecorder.stop();
+        startBtn.disabled = false;
+        stopBtn.disabled = true;
+        log('Stopping recording and uploading...');
+      }
+    };
+  </script>
+</body>
+</html>
+
